@@ -1,0 +1,10 @@
+# Each laptop's own settings
+config.properties
+
+# Old SQLite version (no longer used)
+beanVoyageDB.db
+_sqlite_backup/
+
+# Generated folders
+node_modules/
+.vscode/

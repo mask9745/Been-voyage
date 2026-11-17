@@ -1,0 +1,10 @@
+{
+  "tasks": {
+    "serve": "deno --watch --allow-env --allow-sys --allow-net=0.0.0.0:8000,localhost,127.0.0.1,[::1] --allow-read main.js",
+    "db:create": "deno --allow-env --allow-sys --allow-net=localhost,127.0.0.1,[::1] --allow-read ./app/tasks/db-create.js"
+  },
+  "imports": {
+    "oracledb": "npm:oracledb@^6.10.0",
+    "@std/http": "jsr:@std/http@^1.1.3"
+  }
+}
