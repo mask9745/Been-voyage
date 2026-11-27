@@ -1,114 +1,114 @@
+// PRESENTATION LAYER (controller) - stock management for Aswin: List, Find, Filter, Add, Edit and
+// Delete (or retire when the bean is on past orders). Stock role required on every route.
 import render from "../render.js";
+import { paginate } from "../tasks/pagination.js";
+import { pager } from "../views/pager.js";
 import notFoundController from "./notfound.js";
 import { requireStock } from "../tasks/auth.js";
 import { redirect } from "../tasks/http.js";
-import { parseBeanForm, validateBean } from "../tasks/validate.js";
-import {
-  listBeans, findBeanById, findBeanByName, countOrderLines,
-  createBean, updateBean, deleteBean, LOW_STOCK,
-} from "../models/beans.js";
+import { parseBeanForm } from "../tasks/validate.js";
+import { BeanService } from "../tasks/bean-service.js";
 import { listRegions } from "../models/regions.js";
-import { stockListView, beanFormView, beanDeleteView } from "../views/stock.js";
+import { OrderService } from "../tasks/order-service.js";
+import { stockListView, beanFormView } from "../views/stock.js";
 
-// Aswin's area. It has its own login (role "stock"), separate from customer management.
+const beanService = new BeanService();
+const orderService = new OrderService();
 
+// Aswin's area. It has its own login, separate from the customer management area.
 function idFrom(value) {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-function pick(value, allowed) {
-  return allowed.includes(value) ? value : "";
-}
-
-export default async function stockController(request) {
-  const check = await requireStock(request);
+export function stockListController(request) {
+  const check = requireStock(request);
   if (check.response) return check.response;
 
   const params = new URL(request.url).searchParams;
   const filters = {
     q: (params.get("q") || "").trim(),
     regionID: idFrom(params.get("region")),
-    organic: pick(params.get("organic"), ["yes", "no"]),
-    level: pick(params.get("level"), ["in", "low", "out"]),
+    organic: ["yes", "no"].includes(params.get("organic")) ? params.get("organic") : "",
+    stock: ["in", "low", "out"].includes(params.get("stock")) ? params.get("stock") : "",
   };
-
-  const [beans, regions] = await Promise.all([listBeans(filters), listRegions()]);
   return render(
-    () => stockListView({
-      beans, regions, filters, low: LOW_STOCK, message: params.get("msg") || "",
-    }),
+    () => {
+      const all = beanService.list({});
+      const counts = {
+        total: all.length,
+        low: all.filter((b) => b.stockStatus === "low").length,
+        out: all.filter((b) => b.stockStatus === "out").length,
+        pending: orderService.pendingCount(),
+      };
+      const pg = paginate(beanService.list(filters), params.get("page"), 10);
+      return stockListView({
+        beans: pg.items, total: pg.total, pagerHtml: pager("/stock", params, pg), regions: listRegions(), filters, notice: params.get("notice") || "", counts,
+      });
+    },
     { title: "Stock", user: check.user },
   );
 }
 
-async function checkBean(data, currentID = null) {
-  const regions = await listRegions();
-  let error = validateBean(data, regions.map((r) => r.regionID));
-  const clash = !error && await findBeanByName(data.beanName);
-  if (clash && clash.beanID !== currentID) error = "A bean with that name already exists.";
-  return { error, regions };
-}
-
 export async function beanCreateController(request) {
-  const check = await requireStock(request);
+  const check = requireStock(request);
   if (check.response) return check.response;
+  const { user } = check;
+  const regions = listRegions();
 
   if (request.method === "POST") {
     const data = parseBeanForm(await request.formData());
-    const { error, regions } = await checkBean(data);
-    if (error) {
-      return render(() => beanFormView({ bean: data, regions, error, mode: "create" }),
-        { title: "Add bean", status: 400, user: check.user });
+
+    const result = beanService.create(data);
+    if (result.error) {
+      return render(
+        () => beanFormView({ bean: data, regions, selected: data.regionIDs, error: result.error, mode: "create" }),
+        { title: "Add bean", status: 400, user },
+      );
     }
-    await createBean(data);
-    return redirect("/stock?msg=added");
+    return redirect("/stock?notice=added");
   }
 
-  const regions = await listRegions();
-  return render(() => beanFormView({ regions, mode: "create" }), { title: "Add bean", user: check.user });
+  return render(() => beanFormView({ regions, mode: "create" }), { title: "Add bean", user });
 }
 
 export async function beanEditController(request) {
-  const check = await requireStock(request);
+  const check = requireStock(request);
   if (check.response) return check.response;
+  const { user } = check;
 
   const id = idFrom(new URL(request.url).searchParams.get("id"));
-  const bean = id && await findBeanById(id);
+  const bean = id && beanService.find(id);
   if (!bean) return notFoundController(request);
+  const regions = listRegions();
 
   if (request.method === "POST") {
     const data = parseBeanForm(await request.formData());
-    const { error, regions } = await checkBean(data, bean.beanID);
-    if (error) {
-      return render(() => beanFormView({ bean: { ...data, beanID: bean.beanID }, regions, error, mode: "edit" }),
-        { title: "Edit bean", status: 400, user: check.user });
+
+    const result = beanService.update(bean, data);
+    if (result.error) {
+      return render(
+        () => beanFormView({
+          bean: { ...bean, ...data }, regions, selected: data.regionIDs, error: result.error, mode: "edit",
+        }),
+        { title: "Edit bean", status: 400, user },
+      );
     }
-    await updateBean(bean.beanID, data);
-    return redirect("/stock?msg=saved");
+    return redirect("/stock?notice=saved");
   }
 
-  const regions = await listRegions();
-  return render(() => beanFormView({ bean, regions, mode: "edit" }), { title: "Edit bean", user: check.user });
+  return render(
+    () => beanFormView({ bean, regions, selected: beanService.regionIdsFor(bean.beanID), mode: "edit" }),
+    { title: "Edit bean", user },
+  );
 }
 
-// GET shows a confirmation page; POST deletes. Beans already on an order are kept.
 export async function beanDeleteController(request) {
-  const check = await requireStock(request);
+  const check = requireStock(request);
   if (check.response) return check.response;
+  if (request.method !== "POST") return redirect("/stock");
 
-  const id = request.method === "POST"
-    ? idFrom((await request.formData()).get("id"))
-    : idFrom(new URL(request.url).searchParams.get("id"));
-  const bean = id && await findBeanById(id);
-  if (!bean) return notFoundController(request);
-
-  const orderLines = await countOrderLines(bean.beanID);
-  if (request.method === "POST" && orderLines === 0) {
-    await deleteBean(bean.beanID);
-    return redirect("/stock?msg=deleted");
-  }
-
-  return render(() => beanDeleteView({ bean, orderLines }),
-    { title: "Delete bean", status: request.method === "POST" ? 409 : 200, user: check.user });
+  const id = idFrom((await request.formData()).get("id"));
+  const outcome = beanService.remove(id);
+  return redirect(outcome ? `/stock?notice=${outcome}` : "/stock");
 }

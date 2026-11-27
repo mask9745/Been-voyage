@@ -1,10 +1,13 @@
 {
   "tasks": {
-    "serve": "deno --watch --allow-env --allow-sys --allow-net=0.0.0.0:8000,localhost,127.0.0.1,[::1] --allow-read main.js",
-    "db:create": "deno --allow-env --allow-sys --allow-net=localhost,127.0.0.1,[::1] --allow-read ./app/tasks/db-create.js"
+    "serve": "deno --watch --allow-env --allow-net=0.0.0.0:8000 --allow-ffi --allow-read --allow-write main.js",
+    "db:create": "deno --allow-env --allow-ffi --allow-read --allow-write ./app/tasks/db-create.js",
+    "db:migrate": "deno --allow-env --allow-ffi --allow-read --allow-write ./app/tasks/migrate.js",
+    "test": "deno test --allow-env --allow-ffi --allow-read --allow-write test/",
+    "db:backup": "deno run --allow-env --allow-ffi --allow-read --allow-write ./app/tasks/backup.js"
   },
   "imports": {
-    "oracledb": "npm:oracledb@^6.10.0",
+    "@db/sqlite": "jsr:@db/sqlite@^0.13.0",
     "@std/http": "jsr:@std/http@^1.1.3"
   }
 }

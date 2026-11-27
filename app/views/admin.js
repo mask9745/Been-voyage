@@ -1,3 +1,4 @@
+// PRESENTATION LAYER (view) - admin customer list with search box, filters and status badges.
 import { escapeHtml } from "../tasks/html.js";
 
 export function statusBadge(isActive) {
@@ -6,7 +7,7 @@ export function statusBadge(isActive) {
     : `<span class="badge badge-closed">closed</span>`;
 }
 
-export function adminListView({ customers, regions, filters }) {
+export function adminListView({ customers, regions, filters, counts = { total: 0, active: 0, closed: 0 }, perRegion = {}, total = null, pagerHtml = "" }) {
   const { q, regionID, status } = filters;
   const filtered = Boolean(q || regionID || status);
 
@@ -28,12 +29,13 @@ export function adminListView({ customers, regions, filters }) {
     </tr>
   `).join("");
 
+  const n = total ?? customers.length;
   const summary = filtered
-    ? `${customers.length} customer${customers.length === 1 ? "" : "s"} match your filter`
-    : `${customers.length} customer${customers.length === 1 ? "" : "s"} in total`;
+    ? `${n} customer${n === 1 ? "" : "s"} match your filter`
+    : `${n} customer${n === 1 ? "" : "s"} in total`;
 
   const body = customers.length
-    ? `<table>
+    ? `<div class="table-card"><table>
         <caption>${summary}</caption>
         <thead>
           <tr>
@@ -47,7 +49,7 @@ export function adminListView({ customers, regions, filters }) {
           </tr>
         </thead>
         <tbody>${rows}</tbody>
-      </table>`
+      </table></div>${pagerHtml}`
     : `<p>${filtered ? "No customers match your filter." : "No customers yet. Add the first one."}</p>`;
 
   const regionOptions = regions.map((r) =>
@@ -55,8 +57,22 @@ export function adminListView({ customers, regions, filters }) {
   ).join("");
 
   return `
-    <h1>Customers</h1>
-    <div class="toolbar">
+    <div class="page-head">
+      <div>
+        <h1>Customers</h1>
+        <p>Find, filter, edit, close or anonymise customer accounts.</p>
+      </div>
+      <a class="button" href="/admin/customers/new">Add customer</a>
+    </div>
+    <div class="stat-cards">
+      <div class="stat-card"><strong>${counts.total}</strong><span>customers</span></div>
+      <div class="stat-card"><strong>${counts.active}</strong><span>active</span></div>
+      <div class="stat-card"><strong>${counts.closed}</strong><span>closed</span></div>
+    </div>
+    <div class="region-chips" aria-label="Customers per region">
+      ${Object.entries(perRegion).map(([name, n]) => `<span class="chip">${escapeHtml(name)}: <strong>${n}</strong></span>`).join("")}
+    </div>
+    <div class="toolbar toolbar-card">
       <form method="GET" action="/admin" role="search" class="search">
         <div>
           <label for="q">Find a customer</label>
@@ -80,7 +96,6 @@ export function adminListView({ customers, regions, filters }) {
         <button type="submit">Filter</button>
         ${filtered ? `<a href="/admin">Clear</a>` : ""}
       </form>
-      <a class="button" href="/admin/customers/new">Add customer</a>
     </div>
     ${body}
   `;

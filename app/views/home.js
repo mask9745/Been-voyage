@@ -1,100 +1,117 @@
+// PRESENTATION LAYER (view) - home page: hero, featured coffees, philosophy, origins, delivery and live numbers.
+// Every number and price here comes from the database; nothing is made up for marketing.
 import { escapeHtml } from "../tasks/html.js";
-import { beanGrid, beanIcon } from "./beans.js";
+import { dkk } from "../tasks/money.js";
+import { primaryButton } from "./cta.js";
+import { productImage, heroArt } from "./art.js";
 
-export default function homeView({ beans, regions, stats, user }) {
-  const featured = [...beans]
-    .filter((b) => b.stockQuantity > 0)
-    .sort((a, b) => b.isOrganic - a.isOrganic || b.pricePer250g - a.pricePer250g)
-    .slice(0, 3);
+export default function homeView({ stats = { beans: 0, origins: 0, regions: 0 }, featured = [], origins = [], regions = [], user = null } = {}) {
+  const shopButton = user && user.role === "customer"
+    ? `<a class="button outline" href="/coffee">Explore our coffee</a>`
+    : `<a class="button outline" href="/coffee">Explore our coffee</a>`;
 
-  const primaryCta = user
-    ? `<a class="button button-lg" href="/coffee">Browse the coffee</a>`
-    : `<a class="button button-lg" href="/signup">Create your account</a>
-       <a class="button button-lg button-ghost" href="/coffee">Explore our beans</a>`;
+  const featuredCards = featured.map((b) => `
+        <a class="product-card" href="/coffee/view?id=${b.beanID}">
+          <div class="product-art">${productImage(b)}</div>
+          <div class="product-body">
+            <p class="origin">${escapeHtml(b.originCountry)}${b.isOrganic ? " &middot; Organic" : ""}</p>
+            <h3>${escapeHtml(b.beanName)}</h3>
+            <p class="price">${dkk(b.pricePer250g)} <span>per 250g</span></p>
+          </div>
+        </a>`).join("");
 
-  const shipping = regions.map((r) => `
-    <li>
-      <span class="region-name">${escapeHtml(r.regionName)}</span>
-      <span class="region-fee">&pound;${Number(r.shippingFee).toFixed(2)}</span>
-    </li>`).join("");
+  const originLinks = origins.map((o) => `
+        <a class="origin-tile" href="/coffee?origin=${encodeURIComponent(o.country)}">
+          <span class="origin-name">${escapeHtml(o.country)}</span>
+          <span class="origin-count">${o.count} ${o.count === 1 ? "coffee" : "coffees"}</span>
+        </a>`).join("");
+
+  const regionCards = regions.map((r) => `
+        <article class="region-card">
+          <h3>${escapeHtml(r.regionName)}</h3>
+          <p>${r.beans} coffees available</p>
+          <p class="fee">Shipping ${dkk(r.shippingFee)}</p>
+        </article>`).join("");
 
   return `
     <section class="hero" aria-labelledby="home-title">
-      <div class="hero-copy">
-        <p class="eyebrow">Single-origin · Small-batch · Worldwide</p>
-        <h1 id="home-title">Coffee beans from every corner of the world, to yours.</h1>
-        <p class="lead">We buy directly from growers in ${stats.origins} countries, roast in small batches, and ship fresh beans to customers across ${stats.regions} regions.</p>
-        <div class="hero-actions">${primaryCta}</div>
-        <ul class="hero-stats">
-          <li><strong>${stats.beans}</strong> coffees</li>
-          <li><strong>${stats.origins}</strong> origins</li>
-          <li><strong>${stats.regions}</strong> shipping regions</li>
-        </ul>
+      <div class="hero-text">
+        <p class="eyebrow">Single-origin &middot; Small-batch &middot; Worldwide</p>
+        <h1 id="home-title">Discover the art of exceptional coffee.</h1>
+        <p class="lead">We choose every coffee from a single origin and roast it in small batches.
+          ${stats.beans} coffees from ${stats.origins} countries, delivered to ${stats.regions} regions.</p>
+        <p class="hero-buttons">
+          ${shopButton}
+          ${primaryButton(user)}
+        </p>
+        <dl class="stats">
+          <div><dt>${stats.beans}</dt><dd>coffees</dd></div>
+          <div><dt>${stats.origins}</dt><dd>origins</dd></div>
+          <div><dt>${stats.regions}</dt><dd>shipping regions</dd></div>
+        </dl>
       </div>
-      <div class="hero-art" aria-hidden="true">
-        <div class="cup">
-          <div class="steam"><span></span><span></span><span></span></div>
-          <div class="cup-body"><div class="crema"></div></div>
-          <div class="cup-handle"></div>
-          <div class="saucer"></div>
-        </div>
-        <span class="float-bean b1">${beanIcon}</span>
-        <span class="float-bean b2">${beanIcon}</span>
-        <span class="float-bean b3">${beanIcon}</span>
-      </div>
+      <div class="hero-art" aria-hidden="true">${heroArt()}</div>
     </section>
 
-    <section class="band" aria-labelledby="featured-title">
+    <section class="home-section" aria-labelledby="featured-title">
       <div class="section-head">
-        <div>
-          <p class="eyebrow">This season</p>
-          <h2 id="featured-title">Featured coffees</h2>
-        </div>
-        <a class="link-arrow" href="/coffee">See all ${stats.beans} coffees &rarr;</a>
+        <p class="eyebrow">Featured collection</p>
+        <h2 id="featured-title">Fresh from the roaster</h2>
+        <p class="section-lead">A taste of what is on the shelf right now. All prices are in Danish kroner (DKK).</p>
       </div>
-      ${beanGrid(featured)}
+      <div class="product-grid">${featuredCards}</div>
+      <p class="center"><a class="button outline" href="/coffee">See all our coffee</a></p>
     </section>
 
-    <section class="band" aria-labelledby="how-title">
+    <section class="home-section philosophy" aria-labelledby="why-title">
       <div class="section-head">
-        <div>
-          <p class="eyebrow">How it works</p>
-          <h2 id="how-title">From the farm to your grinder</h2>
-        </div>
+        <p class="eyebrow">Our philosophy</p>
+        <h2 id="why-title">Quality in every cup</h2>
       </div>
-      <ol class="steps">
-        <li>
-          <span class="step-num">1</span>
-          <h3>Create an account</h3>
-          <p>Sign up with your email and tell us which region you live in.</p>
-        </li>
-        <li>
-          <span class="step-num">2</span>
-          <h3>Find your coffee</h3>
-          <p>Every bean is sold in one or more regions. We show you the ones we can send to you.</p>
-        </li>
-        <li>
-          <span class="step-num">3</span>
-          <h3>Track your orders</h3>
-          <p>Log in any time to see your orders, update your details or close your account.</p>
-        </li>
-      </ol>
+      <div class="philosophy-grid">
+        <article><span class="rule"></span><h3>Carefully selected origins</h3><p>Every coffee comes from one country, so you can taste exactly where it grew.</p></article>
+        <article><span class="rule"></span><h3>Craftsmanship</h3><p>Roasted in small batches so the beans arrive fresh and full of character.</p></article>
+        <article><span class="rule"></span><h3>A clear experience</h3><p>The price per bag and the shipping fee are always shown before you order.</p></article>
+      </div>
     </section>
 
-    <section class="band split" id="shipping" aria-labelledby="shipping-title">
-      <div>
-        <p class="eyebrow">Shipping</p>
-        <h2 id="shipping-title">We ship to ${stats.regions} regions</h2>
-        <p>Flat shipping per order, whatever you choose. Beans are packed within days of roasting in resealable, valved bags.</p>
-        <a class="button" href="/coffee">Check what ships to you</a>
+    <section class="home-section" aria-labelledby="origins-title">
+      <div class="section-head">
+        <p class="eyebrow">Coffee origins</p>
+        <h2 id="origins-title">Explore by country</h2>
+        <p class="section-lead">Choose an origin to see the coffees from there.</p>
       </div>
-      <ul class="region-list">${shipping}</ul>
+      <div class="origin-grid">${originLinks}</div>
     </section>
 
-    <section class="cta-banner" aria-labelledby="cta-title">
-      <h2 id="cta-title">Your next favourite coffee is a long way from home.</h2>
-      <p>Join Bean Voyage and we'll show you every bean we can send to your door.</p>
-      ${user ? `<a class="button button-light" href="/coffee">Shop the coffee</a>` : `<a class="button button-light" href="/signup">Join Bean Voyage</a>`}
+    <section class="home-section" aria-labelledby="how-title">
+      <div class="section-head">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title">From our shelf to your door</h2>
+      </div>
+      <div class="steps">
+        <article><span class="step-no">1</span><h3>Pick your beans</h3><p>Browse single-origin coffees from growers around the world.</p></article>
+        <article><span class="step-no">2</span><h3>Send a request</h3><p>Choose how many 250g bags you want, from your own region or any other.</p></article>
+        <article><span class="step-no">3</span><h3>We confirm</h3><p>Our stock team checks the beans and confirms your order.</p></article>
+        <article><span class="step-no">4</span><h3>Enjoy at home</h3><p>Your fresh beans are shipped to your door.</p></article>
+      </div>
     </section>
+
+    <section class="home-section" aria-labelledby="where-title">
+      <div class="section-head">
+        <p class="eyebrow">Delivery</p>
+        <h2 id="where-title">Where we deliver</h2>
+        <p class="section-lead">Shipping is a flat fee per order, set by your region.</p>
+      </div>
+      <div class="region-grid">${regionCards}</div>
+    </section>
+${user ? "" : `
+    <section class="cta-band">
+      <p class="eyebrow">Join us</p>
+      <h2>Discover your next favourite coffee</h2>
+      <p>Create a free account, choose your region and send your first order request.</p>
+      <p class="story-buttons"><a class="button gold" href="/signup">Join Bean Voyage</a>
+        <a class="button ghost" href="/story">Read our story</a></p>
+    </section>`}
   `;
 }

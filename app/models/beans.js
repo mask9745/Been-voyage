@@ -1,100 +1,155 @@
-import { execute, query, queryOne, transaction, outNumber } from "../db.js";
+// DATA LAYER - CLASS: BeanRepository. Every SQL statement for beans and bean-region links lives here.
+import { db } from "../db.js";
+import { Bean } from "./bean.js";
 
-const regionList = `
-  (SELECT LISTAGG(r.regionName, ', ') WITHIN GROUP (ORDER BY r.regionName)
-     FROM tblBeanRegion br JOIN tblRegion r ON r.regionID = br.regionID
-    WHERE br.beanID = b.beanID) AS regions`;
+const baseSelect = `
+  SELECT b.*, GROUP_CONCAT(r.regionName, ', ') AS regions
+  FROM tblCoffeeBean b
+  LEFT JOIN tblBeanRegion br ON br.beanID = b.beanID
+  LEFT JOIN tblRegion r ON r.regionID = br.regionID
+`;
 
-// List with optional find and filters. Every filter is optional.
-//   q        text matched against bean name and origin country
-//   regionID only beans sold in this region
-//   organic  "yes" | "no"
-//   level    "low" (under 15) | "out" (0) | "in" (15 or more)
-export const LOW_STOCK = 15;
+// CLASS: BeanRepository (data layer). All SQL for tblCoffeeBean and tblBeanRegion
+// lives here and every method hands back Bean objects.
+export class BeanRepository {
+  // List, find and filter: every filter is optional.
+  list({ q = "", regionID = null, organic = "", stock = "", origin = "", roast = "", type = "" } = {}) {
+    const where = [];
+    const params = [];
 
-export async function listBeans({ q = "", regionID = null, organic = "", level = "" } = {}) {
-  const where = [];
-  const params = [];
+    if (q) {
+      where.push("(b.beanName LIKE ? OR b.originCountry LIKE ? OR b.tastingNotes LIKE ?)");
+      params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    }
+    if (regionID) {
+      where.push("EXISTS (SELECT 1 FROM tblBeanRegion x WHERE x.beanID = b.beanID AND x.regionID = ?)");
+      params.push(regionID);
+    }
+    if (origin) { where.push("b.originCountry = ?"); params.push(origin); }
+    if (roast) { where.push("b.roastLevel = ?"); params.push(roast); }
+    if (type) { where.push("b.beanType = ?"); params.push(type); }
+    if (organic === "yes") where.push("b.isOrganic = 1");
+    if (organic === "no") where.push("b.isOrganic = 0");
+    if (stock === "in") where.push("b.stockQuantity > 10");
+    if (stock === "low") where.push("b.stockQuantity BETWEEN 1 AND 10");
+    if (stock === "out") where.push("b.stockQuantity = 0");
 
-  if (q) {
-    // Oracle's LIKE is case-sensitive, so both sides are lower-cased.
-    where.push("(LOWER(b.beanName) LIKE ? OR LOWER(b.originCountry) LIKE ?)");
-    const like = `%${q.toLowerCase()}%`;
-    params.push(like, like);
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return db.prepare(`${baseSelect} ${clause} GROUP BY b.beanID ORDER BY b.beanName COLLATE NOCASE`)
+      .all(...params)
+      .map((row) => Bean.fromRow(row));
   }
-  if (regionID) {
-    where.push("EXISTS (SELECT 1 FROM tblBeanRegion br WHERE br.beanID = b.beanID AND br.regionID = ?)");
-    params.push(regionID);
+
+  // Numbers for the home page: sellable beans, their origin countries, and regions served.
+  stats() {
+    const row = db.prepare(`
+      SELECT COUNT(DISTINCT b.beanID) AS beans,
+             COUNT(DISTINCT b.originCountry) AS origins,
+             COUNT(DISTINCT br.regionID) AS regions
+      FROM tblCoffeeBean b JOIN tblBeanRegion br ON br.beanID = b.beanID`).get();
+    return { beans: row.beans, origins: row.origins, regions: row.regions };
   }
-  if (organic === "yes") where.push("b.isOrganic = 1");
-  if (organic === "no") where.push("b.isOrganic = 0");
-  if (level === "out") where.push("b.stockQuantity = 0");
-  if (level === "low") where.push(`b.stockQuantity > 0 AND b.stockQuantity < ${LOW_STOCK}`);
-  if (level === "in") where.push(`b.stockQuantity >= ${LOW_STOCK}`);
 
-  return await query(`
-    SELECT b.*, ${regionList}
-      FROM tblCoffeeBean b
-     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-     ORDER BY b.beanName
-  `, params);
-}
-
-export async function findBeanById(id) {
-  const bean = await queryOne(`SELECT b.*, ${regionList} FROM tblCoffeeBean b WHERE b.beanID = ?`, [id]);
-  if (!bean) return null;
-  bean.regionIDs = (await query("SELECT regionID FROM tblBeanRegion WHERE beanID = ?", [id]))
-    .map((r) => r.regionID);
-  return bean;
-}
-
-export async function findBeanByName(name) {
-  return await queryOne("SELECT * FROM tblCoffeeBean WHERE LOWER(beanName) = LOWER(?)", [name]);
-}
-
-// How many order lines use this bean. Beans on an order cannot be deleted.
-export async function countOrderLines(id) {
-  return (await queryOne("SELECT COUNT(*) AS n FROM tblOrderLine WHERE beanID = ?", [id])).n;
-}
-
-async function setRegions(conn, beanID, regionIDs) {
-  await execute("DELETE FROM tblBeanRegion WHERE beanID = ?", [beanID], conn);
-  for (const regionID of regionIDs) {
-    await execute("INSERT INTO tblBeanRegion (beanID, regionID) VALUES (?, ?)", [beanID, regionID], conn);
+  // Per region: shipping fee and how many beans are sold there (home page).
+  regionSummary() {
+    return db.prepare(`
+      SELECT r.regionID, r.regionName, r.shippingFee, COUNT(br.beanID) AS beans
+      FROM tblRegion r LEFT JOIN tblBeanRegion br ON br.regionID = r.regionID
+      GROUP BY r.regionID ORDER BY r.regionName`).all();
   }
-}
 
-export async function createBean(data) {
-  return await transaction(async (conn) => {
-    const result = await execute(`
-      INSERT INTO tblCoffeeBean (beanName, originCountry, pricePer250g, stockQuantity, harvestDate, isOrganic)
-      VALUES (:name, :country, :price, :stock, TO_DATE(:harvest, 'YYYY-MM-DD'), :organic)
-      RETURNING beanID INTO :id
-    `, {
-      name: data.beanName, country: data.originCountry, price: data.pricePer250g,
-      stock: data.stockQuantity, harvest: data.harvestDate, organic: data.isOrganic, id: outNumber(),
-    }, conn);
-    const id = result.outBinds.id[0];
-    await setRegions(conn, id, data.regionIDs);
-    return id;
-  });
-}
+  findById(id) {
+    return Bean.fromRow(db.prepare(`${baseSelect} WHERE b.beanID = ? GROUP BY b.beanID`).get(id));
+  }
 
-export async function updateBean(id, data) {
-  await transaction(async (conn) => {
-    await execute(`
-      UPDATE tblCoffeeBean
-         SET beanName = ?, originCountry = ?, pricePer250g = ?, stockQuantity = ?,
-             harvestDate = TO_DATE(?, 'YYYY-MM-DD'), isOrganic = ?
-       WHERE beanID = ?
-    `, [data.beanName, data.originCountry, data.pricePer250g, data.stockQuantity, data.harvestDate, data.isOrganic, id], conn);
-    await setRegions(conn, id, data.regionIDs);
-  });
-}
+  findByNameAndOrigin(beanName, originCountry) {
+    return Bean.fromRow(
+      db.prepare("SELECT * FROM tblCoffeeBean WHERE LOWER(beanName) = LOWER(?) AND LOWER(originCountry) = LOWER(?)")
+        .get(beanName, originCountry),
+    );
+  }
 
-export async function deleteBean(id) {
-  await transaction(async (conn) => {
-    await execute("DELETE FROM tblBeanRegion WHERE beanID = ?", [id], conn);
-    await execute("DELETE FROM tblCoffeeBean WHERE beanID = ?", [id], conn);
-  });
+  regionIdsFor(beanID) {
+    return db.prepare("SELECT regionID FROM tblBeanRegion WHERE beanID = ?").all(beanID).map((r) => r.regionID);
+  }
+
+  saveRegions(beanID, regionIDs) {
+    db.prepare("DELETE FROM tblBeanRegion WHERE beanID = ?").run(beanID);
+    for (const regionID of regionIDs) {
+      db.prepare("INSERT INTO tblBeanRegion (beanID, regionID) VALUES (?, ?)").run(beanID, regionID);
+    }
+  }
+
+  // Add: the bean and its regions are saved together, or neither.
+  create(data) {
+    db.exec("BEGIN");
+    try {
+      db.prepare(`
+        INSERT INTO tblCoffeeBean (beanName, originCountry, pricePer250g, stockQuantity, harvestDate, isOrganic,
+                                   description, imagePath, beanType, roastLevel, tastingNotes, processingMethod)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(data.beanName, data.originCountry, data.pricePer250g, data.stockQuantity, data.harvestDate, data.isOrganic,
+        data.description || null, data.imagePath || null, data.beanType || null, data.roastLevel || null,
+        data.tastingNotes || null, data.processingMethod || null);
+      const beanID = db.lastInsertRowId;
+      this.saveRegions(beanID, data.regionIDs);
+      db.exec("COMMIT");
+      return beanID;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  update(id, data) {
+    db.exec("BEGIN");
+    try {
+      db.prepare(`
+        UPDATE tblCoffeeBean
+        SET beanName = ?, originCountry = ?, pricePer250g = ?, stockQuantity = ?, harvestDate = ?, isOrganic = ?,
+            description = ?, imagePath = ?, beanType = ?, roastLevel = ?, tastingNotes = ?, processingMethod = ?
+        WHERE beanID = ?
+      `).run(data.beanName, data.originCountry, data.pricePer250g, data.stockQuantity, data.harvestDate, data.isOrganic,
+        data.description || null, data.imagePath || null, data.beanType || null, data.roastLevel || null,
+        data.tastingNotes || null, data.processingMethod || null, id);
+      this.saveRegions(id, data.regionIDs);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  hasOrders(id) {
+    return Boolean(db.prepare("SELECT 1 FROM tblOrderLine WHERE beanID = ? LIMIT 1").get(id));
+  }
+
+  // A bean that was never ordered can be removed completely.
+  delete(id) {
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM tblCartLine WHERE beanID = ?").run(id);
+      db.prepare("DELETE FROM tblFavourite WHERE beanID = ?").run(id);
+      db.prepare("DELETE FROM tblBeanRegion WHERE beanID = ?").run(id);
+      db.prepare("DELETE FROM tblCoffeeBean WHERE beanID = ?").run(id);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  // A bean on past orders is retired instead: stock 0 and no regions,
+  // so nobody can buy it but old orders keep pointing at a real bean.
+  retire(id) {
+    db.exec("BEGIN");
+    try {
+      db.prepare("UPDATE tblCoffeeBean SET stockQuantity = 0 WHERE beanID = ?").run(id);
+      db.prepare("DELETE FROM tblBeanRegion WHERE beanID = ?").run(id);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
 }

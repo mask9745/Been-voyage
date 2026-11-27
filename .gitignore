@@ -1,9 +1,5 @@
-# Each laptop's own settings
-config.properties
-
-# Old SQLite version (no longer used)
+# Each laptop builds its own database with: deno task db:create
 beanVoyageDB.db
-_sqlite_backup/
 
 # Generated folders
 node_modules/

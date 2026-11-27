@@ -1,49 +1,44 @@
+// PRESENTATION LAYER (view) - customer detail page and the add/edit form (shows validation errors).
 import { escapeHtml } from "../tasks/html.js";
+import { dkk } from "../tasks/money.js";
 import { statusBadge } from "./admin.js";
-import { beanGrid } from "./beans.js";
+import { orderBadge } from "./order-badge.js";
 
-function ordersTable(orders) {
-  if (!orders.length) return `<p>No orders yet.</p>`;
+function ordersTable(orders, { cancel = false } = {}) {
+  if (!orders.length) return `<p class="empty">No orders yet.${cancel ? ' <a href="/shop">Visit the shop</a> to request your first order.' : ""}</p>`;
 
   const rows = orders.map((o) => `
     <tr>
       <td>${o.orderID}</td>
       <td>${escapeHtml(o.orderDate)}</td>
-      <td>${escapeHtml(o.status)}</td>
-      <td>&pound;${Number(o.itemsTotal).toFixed(2)}</td>
+      <td class="wrap">${escapeHtml(o.items || "No items")}</td>
+      <td>${orderBadge(o.status)}</td>
+      <td>${dkk(o.total)}</td>
+      ${cancel ? `<td class="actions">${o.status === "Requested" ? `<form method="POST" action="/orders/cancel" class="inline">
+        <input type="hidden" name="orderID" value="${o.orderID}">
+        <button type="submit" class="danger">Cancel</button>
+      </form>` : ""}</td>` : ""}
     </tr>
   `).join("");
 
   return `
-    <table>
-      <caption>Orders</caption>
+    <div class="table-card"><table>
       <thead>
         <tr>
-          <th scope="col">Order</th><th scope="col">Date</th>
-          <th scope="col">Status</th><th scope="col">Items total</th>
+          <th scope="col">Order</th><th scope="col">Date</th><th scope="col">Items</th>
+          <th scope="col">Status</th><th scope="col">Total (with shipping)</th>${cancel ? '<th scope="col"></th>' : ""}
         </tr>
       </thead>
       <tbody>${rows}</tbody>
-    </table>
+    </table></div>
   `;
 }
 
-export function customerDetailView({ customer, orders, beans = [], admin = false, error = "" }) {
-  const regionBeans = !admin && customer.isActive && beans.length ? `
-    <section class="band" aria-labelledby="region-beans-title">
-      <div class="section-head">
-        <div>
-          <p class="eyebrow">Ships to ${escapeHtml(customer.regionName)}</p>
-          <h2 id="region-beans-title">Coffee available to you</h2>
-        </div>
-        <a class="link-arrow" href="/coffee">Browse all &rarr;</a>
-      </div>
-      ${beanGrid(beans.slice(0, 3))}
-    </section>` : "";
-
+export function customerDetailView({ customer, orders, admin = false, error = "", notice = "" }) {
   const errorMessage = error ? `<p role="alert" class="error">${escapeHtml(error)}</p>` : "";
-  const anonymised = customer.email.endsWith("@anon.invalid");
-  const fullName = `${customer.firstName} ${customer.lastName}`;
+  const anonymised = customer.isAnonymised;
+  const noticeMessage = notice ? `<p role="status" class="notice">${escapeHtml(notice)}</p>` : "";
+  const fullName = customer.fullName;
 
   const adminActions = admin ? `
     <div class="record-actions">
@@ -51,6 +46,12 @@ export function customerDetailView({ customer, orders, beans = [], admin = false
         <input type="hidden" name="id" value="${customer.customerID}">
         <button type="submit" class="danger">Close account</button>
       </form>` : ""}
+      ${anonymised ? "" : `<form method="POST" action="/admin/customers/password" class="inline reset-form">
+        <input type="hidden" name="id" value="${customer.customerID}">
+        <label class="sr-only" for="newPassword">New password for ${escapeHtml(fullName)}</label>
+        <input type="text" id="newPassword" name="newPassword" placeholder="New password" required>
+        <button type="submit">Reset password</button>
+      </form>`}
       ${anonymised ? "" : `<form method="POST" action="/admin/customers/anonymise" class="inline">
         <input type="hidden" name="id" value="${customer.customerID}">
         <button type="submit" class="danger">Anonymise (GDPR)</button>
@@ -68,11 +69,14 @@ export function customerDetailView({ customer, orders, beans = [], admin = false
 
   return `
     <article class="record-page" aria-labelledby="customer-name">
-      <header class="record-header">
-        <h1 id="customer-name">${escapeHtml(fullName)}</h1>
-        <p>Customer ${customer.customerID} ${statusBadge(customer.isActive)}</p>
-      </header>
-      ${errorMessage}
+      <div class="page-head">
+        <div>
+          <h1 id="customer-name">${escapeHtml(fullName)}</h1>
+          <p>${admin ? `Customer ${customer.customerID} ` : "Your account "}${statusBadge(customer.isActive)}</p>
+        </div>
+        ${!admin && customer.isActive ? `<a class="button" href="/shop">Go to the shop</a>` : ""}
+      </div>
+      ${errorMessage}${noticeMessage}
 
       <div class="record-grid">
         <aside class="record-sidebar" aria-labelledby="details-title">
@@ -85,12 +89,13 @@ export function customerDetailView({ customer, orders, beans = [], admin = false
           ${customer.isActive || admin
             ? `<a class="button" href="${admin ? `/admin/customers/edit?id=${customer.customerID}` : "/profile/edit"}">${admin ? "Edit customer" : "Update my details"}</a>`
             : ""}
+          ${!admin && customer.isActive ? `<a class="button outline" href="/account/password">Change password</a>` : ""}
         </aside>
 
         <div class="record-main">
           <section aria-labelledby="orders-title">
             <h2 id="orders-title">Orders</h2>
-            ${ordersTable(orders)}
+            ${ordersTable(orders, { cancel: !admin })}
           </section>
           ${adminActions}
           ${customerActions}
@@ -99,7 +104,6 @@ export function customerDetailView({ customer, orders, beans = [], admin = false
 
       ${admin ? `<p><a href="/admin">&larr; Back to all customers</a></p>` : ""}
     </article>
-    ${regionBeans}
   `;
 }
 
@@ -131,8 +135,9 @@ export function customerFormView({ customer = {}, regions, error = "", mode = "c
     : "";
 
   return `
+    <div class="form-card">
     <h1>${heading}</h1>
-    ${mode === "profile" ? `<p>Changing your email also changes the email you log in with.</p>` : ""}
+    <p class="auth-sub">${mode === "profile" ? "Changing your email also changes the email you log in with." : "Fill in the details and save."}</p>
     ${errorMessage}
     <form method="POST" action="${action}">
       <div>
@@ -155,8 +160,9 @@ export function customerFormView({ customer = {}, regions, error = "", mode = "c
         </select>
       </div>
       ${passwordField}
-      <button type="submit">${mode === "create" ? "Create customer" : "Save changes"}</button>
-      <a href="${cancel}">Cancel</a>
+      <div class="form-buttons"><button type="submit">${mode === "create" ? "Create customer" : "Save changes"}</button>
+      <a href="${cancel}">Cancel</a></div>
     </form>
+    </div>
   `;
 }

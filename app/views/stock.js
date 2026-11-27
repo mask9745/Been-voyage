@@ -1,71 +1,94 @@
+// PRESENTATION LAYER (view) - stock list with search and filters, and the bean add/edit form.
 import { escapeHtml } from "../tasks/html.js";
+import { BEAN_TYPES, ROAST_LEVELS, PROCESSING_METHODS } from "../tasks/validate.js";
+import { dkk } from "../tasks/money.js";
 
-const messages = {
+const notices = {
   added: "Bean added.",
   saved: "Changes saved.",
   deleted: "Bean deleted.",
+  retired: "That bean is on past orders, so it was retired instead of deleted: stock set to 0 and removed from every region.",
 };
 
-function stockBadge(qty, low) {
-  if (qty <= 0) return `<span class="badge badge-closed">Out of stock</span>`;
-  if (qty < low) return `<span class="badge badge-low">Low: ${qty}</span>`;
-  return `<span class="badge badge-active">${qty}</span>`;
+function stockBadge(bean) {
+  if (bean.stockStatus === "out") return `<span class="badge badge-out">out of stock</span>`;
+  if (bean.stockStatus === "low") return `<span class="badge badge-low">low</span>`;
+  return `<span class="badge badge-active">in stock</span>`;
 }
 
-export function stockListView({ beans, regions, filters, low, message = "" }) {
-  const { q, regionID, organic, level } = filters;
-  const filtered = Boolean(q || regionID || organic || level);
-  const notice = messages[message] ? `<p role="status" class="notice">${messages[message]}</p>` : "";
+export function stockListView({ beans, regions, filters, notice = "", counts = { total: 0, low: 0, out: 0, pending: 0 }, total = null, pagerHtml = "" }) {
+  const { q, regionID, organic, stock } = filters;
+  const filtered = Boolean(q || regionID || organic || stock);
+  const notification = notices[notice] ? `<p role="status" class="notice">${escapeHtml(notices[notice])}</p>` : "";
 
   const rows = beans.map((b) => `
     <tr>
-      <td><strong>${escapeHtml(b.beanName)}</strong></td>
+      <td>${b.beanID}</td>
+      <td>${escapeHtml(b.beanName)}</td>
       <td>${escapeHtml(b.originCountry)}</td>
-      <td>&pound;${Number(b.pricePer250g).toFixed(2)}</td>
-      <td>${stockBadge(b.stockQuantity, low)}</td>
+      <td>${dkk(b.pricePer250g)}</td>
+      <td>${b.stockQuantity} ${stockBadge(b)}</td>
       <td>${escapeHtml(b.harvestDate)}</td>
       <td>${b.isOrganic ? "Yes" : "No"}</td>
-      <td>${escapeHtml(b.regions || "-")}</td>
+      <td>${escapeHtml(b.regions || "none (retired)")}</td>
       <td class="actions">
-        <a href="/stock/beans/edit?id=${b.beanID}" aria-label="Edit ${escapeHtml(b.beanName)}">Edit</a>
-        <a href="/stock/beans/delete?id=${b.beanID}" class="danger-link" aria-label="Delete ${escapeHtml(b.beanName)}">Delete</a>
+        <a href="/stock/beans/edit?id=${b.beanID}">Edit</a>
+        <form method="POST" action="/stock/beans/delete" class="inline">
+          <input type="hidden" name="id" value="${b.beanID}">
+          <button type="submit" class="danger" aria-label="Delete ${escapeHtml(b.beanName)}">Delete</button>
+        </form>
       </td>
-    </tr>`).join("");
+    </tr>
+  `).join("");
 
+  const n = total ?? beans.length;
   const summary = filtered
-    ? `${beans.length} bean${beans.length === 1 ? "" : "s"} match your filter`
-    : `${beans.length} bean${beans.length === 1 ? "" : "s"} in total`;
+    ? `${n} bean${n === 1 ? "" : "s"} match your filter`
+    : `${n} bean${n === 1 ? "" : "s"} in total`;
 
   const body = beans.length
-    ? `<table>
+    ? `<div class="table-card"><table>
         <caption>${summary}</caption>
         <thead>
           <tr>
-            <th scope="col">Bean</th><th scope="col">Origin</th><th scope="col">Price / 250g</th>
-            <th scope="col">In stock</th><th scope="col">Harvested</th><th scope="col">Organic</th>
-            <th scope="col">Sold in</th><th scope="col">Actions</th>
+            <th scope="col">ID</th><th scope="col">Bean</th><th scope="col">Origin</th>
+            <th scope="col">Price / 250g</th><th scope="col">Stock</th><th scope="col">Harvested</th>
+            <th scope="col">Organic</th><th scope="col">Sold in</th><th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
-      </table>`
-    : `<p class="empty">${filtered ? "No beans match your filter." : "No beans yet. Add the first one."}</p>`;
+      </table></div>${pagerHtml}
+      <p class="hint">Deleting a bean that is on past orders retires it instead (stock 0, no regions), so old orders stay correct.</p>`
+    : `<p>${filtered ? "No beans match your filter." : "No beans yet. Add the first one."}</p>`;
 
   const regionOptions = regions.map((r) =>
     `<option value="${r.regionID}"${r.regionID === regionID ? " selected" : ""}>${escapeHtml(r.regionName)}</option>`
   ).join("");
-  const opt = (value, label, current) => `<option value="${value}"${value === current ? " selected" : ""}>${label}</option>`;
+  const sel = (value, current) => (value === current ? " selected" : "");
 
   return `
-    <h1>Stock management</h1>
-    ${notice}
-    <div class="toolbar">
+    <div class="page-head">
+      <div>
+        <h1>Stock management</h1>
+        <p>Add, edit, find and filter beans, and see which regions sell them.</p>
+      </div>
+      <a class="button" href="/stock/beans/new">Add bean</a>
+    </div>
+    <div class="stat-cards">
+      <div class="stat-card"><strong>${counts.total}</strong><span>beans</span></div>
+      <div class="stat-card"><strong>${counts.low}</strong><span>low stock</span></div>
+      <div class="stat-card"><strong>${counts.out}</strong><span>out of stock</span></div>
+      <a class="stat-card stat-link" href="/stock/orders"><strong>${counts.pending}</strong><span>order requests waiting</span></a>
+    </div>
+    ${notification}
+    <div class="toolbar toolbar-card">
       <form method="GET" action="/stock" role="search" class="search">
         <div>
           <label for="q">Find a bean</label>
-          <input type="search" id="q" name="q" value="${escapeHtml(q)}" placeholder="Name or origin">
+          <input type="search" id="q" name="q" value="${escapeHtml(q)}" placeholder="Name or country">
         </div>
         <div>
-          <label for="region">Sold in</label>
+          <label for="region">Region</label>
           <select id="region" name="region">
             <option value="">All regions</option>
             ${regionOptions}
@@ -74,105 +97,108 @@ export function stockListView({ beans, regions, filters, low, message = "" }) {
         <div>
           <label for="organic">Organic</label>
           <select id="organic" name="organic">
-            ${opt("", "All", organic)}${opt("yes", "Organic", organic)}${opt("no", "Not organic", organic)}
+            <option value="">All</option>
+            <option value="yes"${sel("yes", organic)}>Organic only</option>
+            <option value="no"${sel("no", organic)}>Not organic</option>
           </select>
         </div>
         <div>
-          <label for="level">Stock level</label>
-          <select id="level" name="level">
-            ${opt("", "All", level)}${opt("in", "In stock", level)}${opt("low", `Low (under ${low})`, level)}${opt("out", "Out of stock", level)}
+          <label for="stock">Stock level</label>
+          <select id="stock" name="stock">
+            <option value="">All</option>
+            <option value="in"${sel("in", stock)}>In stock (over 10)</option>
+            <option value="low"${sel("low", stock)}>Low (1 to 10)</option>
+            <option value="out"${sel("out", stock)}>Out of stock</option>
           </select>
         </div>
         <button type="submit">Filter</button>
         ${filtered ? `<a href="/stock">Clear</a>` : ""}
       </form>
-      <a class="button" href="/stock/beans/new">Add bean</a>
     </div>
     ${body}
   `;
 }
 
-// mode: "create" or "edit"
-export function beanFormView({ bean = {}, regions, error = "", mode = "create" }) {
+export function beanFormView({ bean = {}, regions, selected = [], error = "", mode = "create" }) {
+  const editing = mode === "edit";
   const errorMessage = error ? `<p role="alert" class="error">${escapeHtml(error)}</p>` : "";
-  const action = mode === "create" ? "/stock/beans/new" : `/stock/beans/edit?id=${bean.beanID}`;
-  const chosen = bean.regionIDs || [];
-  const price = bean.priceText ?? (bean.pricePer250g != null ? Number(bean.pricePer250g).toFixed(2) : "");
-  const stock = bean.stockText ?? (bean.stockQuantity ?? "");
-  const today = new Date().toISOString().slice(0, 10);
+  const shown = (value) => (value === undefined || Number.isNaN(value) ? "" : value);
 
-  const regionBoxes = regions.map((r) => `
+  const opts = (list, current) => list.map((v) => `<option${v === current ? " selected" : ""}>${v}</option>`).join("");
+  const checks = regions.map((r) => `
     <label class="check">
-      <input type="checkbox" name="regionIDs" value="${r.regionID}"${chosen.includes(r.regionID) ? " checked" : ""}>
+      <input type="checkbox" name="regionIDs" value="${r.regionID}"${selected.includes(r.regionID) ? " checked" : ""}>
       ${escapeHtml(r.regionName)}
-    </label>`).join("");
+    </label>
+  `).join("");
 
   return `
-    <h1>${mode === "create" ? "Add bean" : `Edit ${escapeHtml(bean.beanName || "bean")}`}</h1>
+    <div class="form-card">
+    <h1>${editing ? "Edit bean" : "Add bean"}</h1>
+    <p class="auth-sub">${editing ? "Change the details and save." : "Fill in the details of the new bean."}</p>
     ${errorMessage}
-    <form method="POST" action="${action}" class="bean-form">
+    <form method="POST" action="${editing ? `/stock/beans/edit?id=${bean.beanID}` : "/stock/beans/new"}">
       <div>
         <label for="beanName">Bean name</label>
-        <input type="text" id="beanName" name="beanName" value="${escapeHtml(bean.beanName || "")}" required minlength="2" maxlength="60">
+        <input type="text" id="beanName" name="beanName" value="${escapeHtml(bean.beanName || "")}" required maxlength="80">
       </div>
       <div>
         <label for="originCountry">Origin country</label>
-        <input type="text" id="originCountry" name="originCountry" value="${escapeHtml(bean.originCountry || "")}" required minlength="2" maxlength="50">
+        <input type="text" id="originCountry" name="originCountry" value="${escapeHtml(bean.originCountry || "")}" required maxlength="60">
       </div>
-      <div class="form-row">
-        <div>
-          <label for="pricePer250g">Price per 250g (&pound;)</label>
-          <input type="number" id="pricePer250g" name="pricePer250g" value="${escapeHtml(price)}" required min="0.01" max="500" step="0.01">
-        </div>
-        <div>
-          <label for="stockQuantity">In stock (bags)</label>
-          <input type="number" id="stockQuantity" name="stockQuantity" value="${escapeHtml(stock)}" required min="0" max="100000" step="1">
-        </div>
+      <div>
+        <label for="pricePer250g">Price per 250g (DKK)</label>
+        <input type="number" id="pricePer250g" name="pricePer250g" value="${escapeHtml(shown(bean.pricePer250g))}" required min="0.01" max="1000" step="0.01">
+      </div>
+      <div>
+        <label for="stockQuantity">Stock quantity</label>
+        <input type="number" id="stockQuantity" name="stockQuantity" value="${escapeHtml(shown(bean.stockQuantity))}" required min="0" max="99999" step="1">
       </div>
       <div>
         <label for="harvestDate">Harvest date</label>
-        <input type="date" id="harvestDate" name="harvestDate" value="${escapeHtml(bean.harvestDate || "")}" required max="${today}">
+        <input type="date" id="harvestDate" name="harvestDate" value="${escapeHtml(bean.harvestDate || "")}" required>
       </div>
+      <fieldset>
+        <legend>Product details (optional)</legend>
+        <div>
+          <label for="beanType">Bean type</label>
+          <select id="beanType" name="beanType"><option value="">Not set</option>${opts(BEAN_TYPES, bean.beanType)}</select>
+        </div>
+        <div>
+          <label for="roastLevel">Roast level</label>
+          <select id="roastLevel" name="roastLevel"><option value="">Not set</option>${opts(ROAST_LEVELS, bean.roastLevel)}</select>
+        </div>
+        <div>
+          <label for="processingMethod">Processing method</label>
+          <select id="processingMethod" name="processingMethod"><option value="">Not set</option>${opts(PROCESSING_METHODS, bean.processingMethod)}</select>
+        </div>
+        <div>
+          <label for="tastingNotes">Tasting notes</label>
+          <input type="text" id="tastingNotes" name="tastingNotes" value="${escapeHtml(bean.tastingNotes || "")}" maxlength="120" placeholder="Floral, citrus, honey">
+        </div>
+        <div>
+          <label for="description">Description</label>
+          <textarea id="description" name="description" rows="4" maxlength="600">${escapeHtml(bean.description || "")}</textarea>
+        </div>
+        <div>
+          <label for="imagePath">Photo path</label>
+          <input type="text" id="imagePath" name="imagePath" value="${escapeHtml(bean.imagePath || "")}" maxlength="80" placeholder="assets/coffee/ethiopia.jpg">
+          <small>Put the photo in the assets/coffee folder first. With no photo, a drawn coffee bag is shown.</small>
+        </div>
+      </fieldset>
       <div>
         <label class="check">
           <input type="checkbox" name="isOrganic" value="1"${bean.isOrganic ? " checked" : ""}>
-          Certified organic
+          Organic
         </label>
       </div>
       <fieldset>
-        <legend>Sold in (choose at least one region)</legend>
-        ${regionBoxes}
+        <legend>Sold in these regions (choose at least one)</legend>
+        ${checks}
       </fieldset>
-      <button type="submit">${mode === "create" ? "Add bean" : "Save changes"}</button>
-      <a href="/stock">Cancel</a>
+      <div class="form-buttons"><button type="submit">${editing ? "Save changes" : "Add bean"}</button>
+      <a href="/stock">Cancel</a></div>
     </form>
-  `;
-}
-
-export function beanDeleteView({ bean, orderLines }) {
-  if (orderLines > 0) {
-    return `
-      <h1>Can't delete ${escapeHtml(bean.beanName)}</h1>
-      <p class="error">This bean appears on ${orderLines} order line${orderLines === 1 ? "" : "s"}, so it must stay on record.</p>
-      <p>To stop selling it, <a href="/stock/beans/edit?id=${bean.beanID}">edit the bean</a> and set its stock to 0.</p>
-      <p><a href="/stock">&larr; Back to stock</a></p>
-    `;
-  }
-  return `
-    <h1>Delete ${escapeHtml(bean.beanName)}?</h1>
-    <div class="confirm-card">
-      <dl>
-        <dt>Origin</dt><dd>${escapeHtml(bean.originCountry)}</dd>
-        <dt>Price</dt><dd>&pound;${Number(bean.pricePer250g).toFixed(2)} / 250g</dd>
-        <dt>In stock</dt><dd>${bean.stockQuantity}</dd>
-        <dt>Sold in</dt><dd>${escapeHtml(bean.regions || "-")}</dd>
-      </dl>
-      <p>This permanently removes the bean and its regional availability. It can't be undone.</p>
-      <form method="POST" action="/stock/beans/delete" class="inline">
-        <input type="hidden" name="id" value="${bean.beanID}">
-        <button type="submit" class="danger">Yes, delete bean</button>
-      </form>
-      <a href="/stock">Cancel</a>
     </div>
   `;
 }

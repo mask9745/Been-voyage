@@ -1,28 +1,26 @@
+// MIDDLE LAYER - who is logged in, and role guards (customer / admin / stock) for controllers.
 import render from "../render.js";
 import { getUserIdFromSession } from "./sessions.js";
 import { findUserById } from "../models/users.js";
 import { redirect } from "./http.js";
+import { getCookie } from "./cookies.js";
 
-export async function getCurrentUser(request) {
-  const cookieHeader = request.headers.get("Cookie") || "";
-  const match = cookieHeader.match(/session=([^;]+)/);
-  if (!match) return null;
-
-  const userId = getUserIdFromSession(match[1]);
+export function getCurrentUser(request) {
+  const userId = getUserIdFromSession(getCookie(request, "session"));
   if (!userId) return null;
 
-  return await findUserById(userId);
+  return findUserById(userId);
 }
 
 // Each helper returns either { user } (carry on) or { response } (send this back).
-export async function requireUser(request) {
-  const user = await getCurrentUser(request);
+export function requireUser(request) {
+  const user = getCurrentUser(request);
   if (!user) return { response: redirect("/login") };
   return { user };
 }
 
-async function requireRole(request, role) {
-  const check = await requireUser(request);
+function requireRole(request, role) {
+  const check = requireUser(request);
   if (check.response) return check;
 
   if (check.user.role !== role) {
@@ -38,10 +36,10 @@ async function requireRole(request, role) {
 
 // "admin" = customer management (Dipsagar). "stock" = stock management (Aswin).
 // Each area has its own account and password.
-export async function requireAdmin(request) {
-  return await requireRole(request, "admin");
+export function requireAdmin(request) {
+  return requireRole(request, "admin");
 }
 
-export async function requireStock(request) {
-  return await requireRole(request, "stock");
+export function requireStock(request) {
+  return requireRole(request, "stock");
 }

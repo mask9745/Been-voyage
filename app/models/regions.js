@@ -1,9 +1,12 @@
-import { query, queryOne } from "../db.js";
+// DATA LAYER - region lookups for drop-downs and region validation.
+import { db } from "../db.js";
 
-export async function listRegions() {
-  return await query("SELECT * FROM tblRegion ORDER BY regionName");
+// All regions, A-Z.
+export function listRegions() {
+  return db.prepare("SELECT * FROM tblRegion ORDER BY regionName").all();
 }
 
-export async function findRegionById(id) {
-  return await queryOne("SELECT * FROM tblRegion WHERE regionID = ?", [id]);
+// One region, or undefined when the id does not exist.
+export function findRegionById(id) {
+  return db.prepare("SELECT * FROM tblRegion WHERE regionID = ?").get(id);
 }
